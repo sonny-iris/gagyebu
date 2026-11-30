@@ -1,0 +1,169 @@
+// 가계부 기기 간 동기화 (Firebase 이메일 로그인 + Firestore)
+const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
+const LSg = k => { try { return JSON.parse(localStorage.getItem(k)) } catch (e) { return null } };
+const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const stable = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().reduce((r, x) => (r[x] = v[x], r), {}) : v);
+const ERR = {
+  'auth/invalid-email': '이메일 형식을 확인해 주세요.',
+  'auth/invalid-credential': '이메일이나 비밀번호가 맞지 않아요.',
+  'auth/wrong-password': '비밀번호가 맞지 않아요.',
+  'auth/user-not-found': '그 이메일로 만든 계정이 없어요. ‘새 계정 만들기’를 눌러 주세요.',
+  'auth/email-already-in-use': '이미 있는 계정이에요. ‘로그인’을 눌러 주세요.',
+  'auth/weak-password': '비밀번호는 6자 이상으로 해 주세요.',
+  'auth/missing-password': '비밀번호를 넣어 주세요.',
+  'auth/network-request-failed': '인터넷 연결을 확인해 주세요. 로그인은 처음 한 번 인터넷이 필요해요.',
+  'auth/too-many-requests': '시도가 많았어요. 잠시 후 다시 해 주세요.',
+  'auth/operation-not-allowed': 'Firebase에서 이메일/비밀번호 로그인이 아직 꺼져 있어요.'
+};
+
+const gb = window.__gb;
+const $ = s => document.querySelector(s);
+let A, F, auth, db, user = null, uid = null, ready = false, unsubs = [], synced = new Map(), setJ = null, busy = false, msg = '';
+
+const css = `.sbtn{min-height:40px;border:1px solid var(--ln);border-radius:999px;background:none;color:var(--ink);font:inherit;font-size:14px;font-weight:500;padding:0 14px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.sbtn i{width:9px;height:9px;border-radius:50%;background:var(--bar);display:inline-block}.sbtn.on i{background:#1fa463}.sbtn.wait i{background:var(--y)}
+#syncP{padding-top:18px}.sp{max-width:560px}.sp h2{margin-bottom:6px}.sp p{color:var(--sl);font-size:14px;margin:6px 0 14px}
+.sp .row2{margin-bottom:6px}.sp .acts{flex-wrap:wrap}.sp .msg{font-size:14px;min-height:1.2em;margin:10px 0 0;color:var(--ink)}.sp .msg.bad{color:#c62828}
+.sp textarea{width:100%;min-height:120px;font:13px/1.4 monospace;border:1px solid var(--ln);border-radius:10px;padding:10px;background:var(--bg);color:var(--ink)}
+.linkb{background:none;border:0;color:var(--sl);text-decoration:underline;font:inherit;font-size:14px;cursor:pointer;padding:8px 0;min-height:44px}`;
+document.head.insertAdjacentHTML('beforeend', '<style>' + css + '</style>');
+$('#st').insertAdjacentHTML('beforebegin', '<button type="button" class="sbtn" id="syncBtn" aria-expanded="false"><i></i><span>동기화</span></button>');
+$('header.top').insertAdjacentHTML('afterend', '<div class="wrap" id="syncP" hidden><div class="card sp" id="spIn"></div></div>');
+$('#syncBtn').onclick = () => { const p = $('#syncP'); p.hidden = !p.hidden; $('#syncBtn').setAttribute('aria-expanded', !p.hidden); if (!p.hidden) panel() };
+
+function stat(t, cls) {
+  window.__gbStatus = t; gb.status();
+  const b = $('#syncBtn'); b.classList.toggle('on', cls === 'on'); b.classList.toggle('wait', cls === 'wait');
+  b.querySelector('span').textContent = user ? '동기화' : '로그인';
+}
+function say(t, bad) { msg = t ? (bad ? '!' : '') + t : ''; const m = $('#spMsg'); if (m) { m.textContent = t || ''; m.className = 'msg' + (bad ? ' bad' : '') } }
+
+function panel() {
+  const el = $('#spIn');
+  const cfg = window.GB_CONFIG || LSg('gb-fbcfg');
+  if (!cfg) {
+    el.innerHTML = `<h2>기기 간 동기화</h2><p>아직 Firebase 연결 정보가 없어요. Firebase 콘솔의 <b>프로젝트 설정 → 내 앱</b>에 있는 <code>firebaseConfig</code> 상자 내용을 통째로 붙여 넣어 주세요.</p>
+<textarea id="cfgIn" placeholder="const firebaseConfig = { apiKey: ... }"></textarea><div class="acts"><button type="button" class="btn" id="cfgOk">연결하기</button></div><p class="msg" id="spMsg"></p>`;
+    $('#cfgOk').onclick = () => {
+      const t = $('#cfgIn').value, o = {};
+      for (const k of ['apiKey', 'authDomain', 'projectId', 'storageBucket', 'messagingSenderId', 'appId']) { const m = t.match(new RegExp(k + '\\s*:\\s*["\']([^"\']+)["\']')); if (m) o[k] = m[1] }
+      if (!o.apiKey || !o.projectId || !o.appId) { say('붙여 넣은 내용에서 apiKey·projectId·appId를 찾지 못했어요.', 1); return }
+      LSs('gb-fbcfg', o); location.reload();
+    };
+    return;
+  }
+  if (!A) { el.innerHTML = `<h2>기기 간 동기화</h2><p>동기화 기능을 불러오지 못했어요. 인터넷에 연결된 상태에서 앱을 한 번 다시 열어 주세요.</p>`; return }
+  if (user) {
+    el.innerHTML = `<h2>동기화 중</h2><p><b>${esc(user.email)}</b> 계정으로 노트북·휴대폰 기록을 맞추고 있어요. 다른 기기에서도 같은 이메일로 로그인하세요. 인터넷이 없을 때 적은 기록은 연결되면 자동으로 올라가요.</p>
+<div class="acts"><button type="button" class="btn ghost" id="outB">로그아웃</button></div><p class="msg" id="spMsg"></p><p>로그아웃하면 이 기기에서는 기록이 안 보이지만, 서버에 그대로 있어서 다시 로그인하면 돌아와요.</p>`;
+    $('#outB').onclick = async () => { await A.signOut(auth) };
+  } else {
+    el.innerHTML = `<h2>기기 간 동기화</h2><p>같은 이메일로 노트북과 휴대폰에서 로그인하면 기록이 서로 맞춰져요. 처음 로그인하면 이 기기에 있던 기록도 함께 올라가요(예시 데이터는 빼고).</p>
+<form id="lf" autocomplete="on"><div class="row2"><div><label class="f" for="em">이메일</label><input id="em" class="t" type="email" autocomplete="username" inputmode="email"></div><div><label class="f" for="pw">비밀번호 (6자 이상)</label><input id="pw" class="t" type="password" autocomplete="current-password"></div></div>
+<div class="acts"><button class="btn" id="inB">로그인</button><button type="button" class="btn ghost" id="upB">새 계정 만들기</button></div></form>
+<button type="button" class="linkb" id="rsB">비밀번호를 잊었어요</button><p class="msg" id="spMsg"></p>`;
+    const go = async fn => {
+      if (busy) return; const em = $('#em').value.trim(), pw = $('#pw').value;
+      busy = true; say('잠시만요…');
+      try { await fn(auth, em, pw); say('') } catch (e) { say(ERR[e.code] || '문제가 생겼어요 (' + (e.code || e.message) + ')', 1) }
+      busy = false;
+    };
+    $('#lf').onsubmit = e => { e.preventDefault(); go(A.signInWithEmailAndPassword) };
+    $('#upB').onclick = () => go(A.createUserWithEmailAndPassword);
+    $('#rsB').onclick = async () => {
+      const em = $('#em').value.trim(); if (!em) { say('위에 이메일을 먼저 적어 주세요.', 1); return }
+      try { await A.sendPasswordResetEmail(auth, em); say('비밀번호 재설정 메일을 보냈어요. 메일함(스팸함도)을 확인해 주세요.') } catch (e) { say(ERR[e.code] || '메일을 보내지 못했어요.', 1) }
+    };
+  }
+  if (msg) say(msg.replace(/^!/, ''), msg[0] === '!');
+}
+
+const setOf = S => JSON.parse(JSON.stringify({ base: S.base, lastCur: S.lastCur, rates: S.rates, ratesNote: S.ratesNote || '', cats: S.cats, trips: S.trips.filter(t => !t.s) }));
+
+function push() {
+  if (!uid || !ready) return;
+  const S = gb.S, ops = [];
+  const cur = new Map(S.entries.filter(x => !x.s).map(x => [x.id, stable(x)]));
+  cur.forEach((j, id) => { if (synced.get(id) !== j) ops.push(['set', F.doc(db, 'users', uid, 'entries', id), JSON.parse(j)]) });
+  synced.forEach((j, id) => { if (!cur.has(id)) ops.push(['del', F.doc(db, 'users', uid, 'entries', id)]) });
+  const sj = stable(setOf(S));
+  if (sj !== setJ) { ops.push(['set', F.doc(db, 'users', uid, 'meta', 'settings'), JSON.parse(sj)]); setJ = sj }
+  synced = cur;
+  for (let i = 0; i < ops.length; i += 400) {
+    const b = F.writeBatch(db);
+    ops.slice(i, i + 400).forEach(o => o[0] === 'set' ? b.set(o[1], o[2]) : b.delete(o[1]));
+    b.commit().catch(e => { console.error(e); stat('동기화 오류 — 다시 로그인해 주세요', 'wait') });
+  }
+  if (ops.length) stat(navigator.onLine ? '동기화 중…' : '오프라인 — 연결되면 올라가요', 'wait');
+}
+window.__gbPush = push;
+
+function attach() {
+  const S = gb.S, mig = !LSg('gb-mig-' + uid);
+  const local = { entries: S.entries.filter(x => !x.s), trips: S.trips.filter(t => !t.s), cats: JSON.parse(JSON.stringify(S.cats)) };
+  S.entries = local.entries; S.trips = local.trips; S.sample = false;
+  let fS = true, fE = true, gotS = false, gotE = false;
+  const after = (meta) => {
+    if (!(gotS && gotE)) return;
+    ready = true; push(); gb.save(); gb.render();
+    if (meta) {
+      if (meta.hasPendingWrites) stat(navigator.onLine ? '동기화 중…' : '오프라인 — 연결되면 올라가요', 'wait');
+      else if (meta.fromCache) stat(navigator.onLine ? '서버 연결 중…' : '오프라인 · 이 기기 기록으로 보여요', 'wait');
+      else stat('동기화됨', 'on');
+    }
+  };
+  unsubs.push(F.onSnapshot(F.doc(db, 'users', uid, 'meta', 'settings'), { includeMetadataChanges: true }, snap => {
+    const first = fS; fS = false;
+    if (snap.exists()) {
+      const d = snap.data();
+      if (first && mig) {
+        const ids = new Set((d.trips || []).map(t => t.id));
+        d.trips = (d.trips || []).concat(local.trips.filter(t => !ids.has(t.id)));
+        d.cats = d.cats || { exp: [], inc: [] };
+        for (const t of ['exp', 'inc']) { d.cats[t] = d.cats[t] || []; (local.cats[t] || []).forEach(c => { if (!d.cats[t].includes(c)) d.cats[t].push(c) }) }
+      }
+      if (d.base) S.base = d.base; if (d.lastCur) S.lastCur = d.lastCur;
+      if (d.rates) S.rates = d.rates; if (d.ratesNote) S.ratesNote = d.ratesNote;
+      if (d.cats && d.cats.exp && d.cats.exp.length) S.cats = d.cats;
+      S.trips = (d.trips || []).map(t => (t.rates = t.rates || {}, t));
+      setJ = first && mig ? null : stable(setOf(S));
+    } else setJ = null;
+    gotS = true; after(snap.metadata);
+  }, e => { console.error(e); stat('동기화 오류 — 규칙 설정을 확인해 주세요', 'wait') }));
+  unsubs.push(F.onSnapshot(F.collection(db, 'users', uid, 'entries'), { includeMetadataChanges: true }, snap => {
+    const docs = snap.docs.map(d => d.data());
+    synced = new Map(snap.docs.map(d => [d.id, stable(d.data())]));
+    if (fE) {
+      fE = false;
+      if (mig) { const ids = new Set(docs.map(x => x.id)); local.entries.forEach(x => { if (!ids.has(x.id)) docs.push(x) }); LSs('gb-mig-' + uid, 1) }
+    }
+    S.entries = docs;
+    gotE = true; after(snap.metadata);
+  }, e => { console.error(e); stat('동기화 오류 — 규칙 설정을 확인해 주세요', 'wait') }));
+}
+function detach() {
+  unsubs.forEach(u => u()); unsubs = []; ready = false; synced = new Map(); setJ = null;
+  const S = gb.S; S.entries = []; S.trips = []; gb.save(); gb.render();
+}
+
+async function start() {
+  const cfg = window.GB_CONFIG || LSg('gb-fbcfg');
+  if (!cfg) { stat('', ''); window.__gbStatus = null; gb.status(); return }
+  try {
+    const [ap, a, f] = await Promise.all([import(SDK + 'firebase-app.js'), import(SDK + 'firebase-auth.js'), import(SDK + 'firebase-firestore.js')]);
+    A = a; F = f;
+    const app = ap.initializeApp(cfg);
+    auth = A.getAuth(app);
+    db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
+    if (window.GB_EMU) { A.connectAuthEmulator(auth, window.GB_EMU.auth, { disableWarnings: true }); F.connectFirestoreEmulator(db, '127.0.0.1', window.GB_EMU.fs) }
+  } catch (e) { console.error(e); A = null; window.__gbStatus = null; gb.status(); return }
+  A.onAuthStateChanged(auth, u => {
+    const was = uid; user = u; uid = u ? u.uid : null;
+    if (u && u.uid !== was) { if (was) detach(); stat('불러오는 중…', 'wait'); attach(); if (!$('#syncP').hidden) setTimeout(() => { $('#syncP').hidden = true; $('#syncBtn').setAttribute('aria-expanded', 'false') }, 1500) }
+    if (!u) { if (was) { detach(); gb.toast('로그아웃했어요') } window.__gbStatus = null; stat(null, ''); window.__gbStatus = null; gb.status() }
+    if (!$('#syncP').hidden) panel();
+  });
+  addEventListener('online', () => { if (uid) push() });
+}
+start();
