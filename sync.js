@@ -1,6 +1,6 @@
 // 가계부 기기 간 동기화 (Firebase 이메일 로그인 + Firestore)
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
-const VER = 'v12';
+const VER = 'v13';
 const LSg = k => { try { return JSON.parse(localStorage.getItem(k)) } catch (e) { return null } };
 const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
