@@ -1,6 +1,6 @@
 // 가계부 기기 간 동기화 (Firebase 이메일 로그인 + Firestore)
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
-const VER = 'v9';
+const VER = 'v10';
 const LSg = k => { try { return JSON.parse(localStorage.getItem(k)) } catch (e) { return null } };
 const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -62,7 +62,23 @@ function panel() {
     el.innerHTML = `<h2>동기화 중</h2><p><b>${esc(user.email)}</b> 계정으로 노트북·휴대폰 기록을 맞추고 있어요. 다른 기기에서도 같은 이메일로 로그인하세요. 인터넷이 없을 때 적은 기록은 연결되면 자동으로 올라가요.</p>
 <div class="acts"><button type="button" class="btn" id="reB">다시 연결하기</button><button type="button" class="btn ghost" id="outB">로그아웃</button></div><p class="msg" id="spMsg"></p><p>로그아웃하면 이 기기에서는 기록이 안 보이지만, 서버에 그대로 있어서 다시 로그인하면 돌아와요.</p>`;
     $('#outB').onclick = async () => { await A.signOut(auth) };
-    $('#reB').onclick = async () => { say('다시 연결하는 중…'); try { await F.disableNetwork(db); await F.enableNetwork(db); push(); say('다시 연결했어요. 몇 초 뒤 ‘동기화됨’이 뜨는지 봐 주세요.') } catch (e) { say('연결하지 못했어요 (' + (e.code || e.message) + ')', 1) } };
+    $('#reB').onclick = async () => {
+      say('서버에 연결해 보는 중…');
+      try {
+        await F.disableNetwork(db); await F.enableNetwork(db);
+        const t0 = Date.now();
+        const snap = await Promise.race([F.getDocFromServer(F.doc(db, 'users', uid, 'meta', 'settings')), new Promise((_, no) => setTimeout(() => no({ code: 'timeout' }), 15000))]);
+        const n = (await Promise.race([F.getDocsFromServer(F.collection(db, 'users', uid, 'entries')), new Promise((_, no) => setTimeout(() => no({ code: 'timeout' }), 15000))])).size;
+        push();
+        say('서버 연결 OK (' + (Date.now() - t0) + 'ms) · 서버에 있는 기록 ' + n + '건' + (snap.exists() ? '' : ' · 설정 없음'));
+      } catch (e) {
+        const c = e.code || e.message || '';
+        say(c === 'timeout' || c === 'unavailable' ? '서버가 15초 동안 응답하지 않았어요. 와이파이↔데이터를 바꿔 보거나, 크롬에 열린 가계부 탭을 모두 닫고 앱을 다시 열어 주세요.'
+          : c === 'permission-denied' ? 'Firestore 규칙이 막고 있어요. 규칙 탭 내용을 확인해 주세요. (permission-denied)'
+          : /not.?found|does not exist/i.test(c + (e.message || '')) ? 'Firestore 데이터베이스를 찾을 수 없어요. 콘솔에서 데이터베이스가 만들어졌는지 확인해 주세요.'
+          : '연결 실패: ' + c, 1);
+      }
+    };
   } else {
     el.innerHTML = `<h2>기기 간 동기화</h2><p>같은 이메일로 노트북과 휴대폰에서 로그인하면 기록이 서로 맞춰져요. 처음 로그인하면 이 기기에 있던 기록도 함께 올라가요(예시 데이터는 빼고).</p>
 <form id="lf" autocomplete="on"><div class="row2"><div><label class="f" for="em">이메일</label><input id="em" class="t" type="email" autocomplete="username" inputmode="email"></div><div><label class="f" for="pw">비밀번호 (6자 이상)</label><input id="pw" class="t" type="password" autocomplete="current-password"></div></div>
@@ -139,7 +155,7 @@ function attach() {
       setJ = first && mig ? null : stable(setOf(S));
     } else setJ = null;
     gotS = true; after(snap.metadata, 's');
-  }, e => { console.error(e); stat('동기화 오류 — 규칙 설정을 확인해 주세요', 'wait') }));
+  }, e => { console.error(e); stat('동기화 오류 — ' + (e.code || ''), 'wait'); say('동기화 오류: ' + (e.code || e.message), 1) }));
   unsubs.push(F.onSnapshot(F.collection(db, 'users', uid, 'entries'), { includeMetadataChanges: true }, snap => {
     const docs = snap.docs.map(d => d.data());
     synced = new Map(snap.docs.map(d => [d.id, stable(d.data())]));
@@ -164,7 +180,7 @@ async function start() {
     A = a; F = f;
     const app = ap.initializeApp(cfg);
     auth = A.getAuth(app);
-    db = F.initializeFirestore(app, { experimentalForceLongPolling: true, localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
+    db = F.initializeFirestore(app, { experimentalForceLongPolling: true, localCache: F.persistentLocalCache({ tabManager: F.persistentSingleTabManager({ forceOwnership: true }) }) });
     if (window.GB_EMU) { A.connectAuthEmulator(auth, window.GB_EMU.auth, { disableWarnings: true }); F.connectFirestoreEmulator(db, '127.0.0.1', window.GB_EMU.fs) }
   } catch (e) { console.error(e); A = null; window.__gbStatus = null; gb.status(); return }
   A.onAuthStateChanged(auth, u => {
