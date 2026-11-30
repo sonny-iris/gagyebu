@@ -286,7 +286,7 @@ const fx=r.a.some(x=>x.c!==S.base)?' · '+esc(multi(r.a)):'';
 return `<div class="ln"><span><span>${esc(r.m)} <span class="s">${r.a.length}건${fx}<br>${esc(ds.slice(0,8).join(', ')+(ds.length>8?' 외 '+(ds.length-8)+'일':''))}</span></span></span><b class="n">${esc(fmt(r.v))}</b></div>`}).join('')+'</div>'}
 function renderA(){const U={w:'주',m:'달',y:'해'}[ui.mode];
 for(const b of document.querySelectorAll('#mode button'))b.setAttribute('aria-pressed',b.dataset.m===ui.mode);
-const r=rng(ui.mode,ui.anchor);$('#plab').textContent=lab(ui.mode,r);
+const r=rng(ui.mode,ui.anchor);$('#plab').textContent=lab(ui.mode,r);$('#now').textContent={w:'이번 주',m:'이번 달',y:'올해'}[ui.mode];
 const es=S.entries.filter(x=>inR(x,r)),ex=es.filter(x=>x.t==='exp'),T=sum(ex),I=sum(es.filter(x=>x.t==='inc'));
 $('#kTot').textContent=fmt(T);$('#kInc').textContent=fmt(I);$('#kNet').textContent=fmt(I-T);
 const P=sum(S.entries.filter(x=>x.t==='exp'&&inR(x,rng(ui.mode,shift(ui.mode,ui.anchor,-1)))));
