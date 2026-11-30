@@ -1,6 +1,6 @@
 // 가계부 기기 간 동기화 (Firebase 이메일 로그인 + Firestore)
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
-const VER = 'v13';
+const VER = 'v14';
 const LSg = k => { try { return JSON.parse(localStorage.getItem(k)) } catch (e) { return null } };
 const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -151,17 +151,18 @@ function attach() {
     const first = fS; fS = false; srvS = true;
     if (snap.exists()) {
       const d = snap.data();
-      if (first && mig) {
+      if (first) {
         const ids = new Set((d.trips || []).map(t => t.id));
         d.trips = (d.trips || []).concat(local.trips.filter(t => !ids.has(t.id)));
         d.cats = d.cats || { exp: [], inc: [] };
         for (const t of ['exp', 'inc']) { d.cats[t] = d.cats[t] || []; (local.cats[t] || []).forEach(c => { if (!d.cats[t].includes(c)) d.cats[t].push(c) }) }
+        d.rates = d.rates || {}; Object.keys(S.rates || {}).forEach(c => { if (!d.rates[c]) d.rates[c] = S.rates[c] });
       }
       if (d.base) S.base = d.base; if (d.lastCur) S.lastCur = d.lastCur;
       if (d.rates) S.rates = d.rates; if (d.ratesNote) S.ratesNote = d.ratesNote;
       if (d.cats && d.cats.exp && d.cats.exp.length) S.cats = d.cats;
       S.trips = (d.trips || []).map(t => (t.rates = t.rates || {}, t));
-      setJ = first && mig ? null : stable(setOf(S));
+      setJ = first ? null : stable(setOf(S));
     } else setJ = null;
     gotS = true; after(snap.metadata, 's');
   }, e => { console.error(e); stat('동기화 오류 — ' + (e.code || ''), 'wait'); say('동기화 오류: ' + (e.code || e.message), 1) }));
