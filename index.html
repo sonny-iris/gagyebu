@@ -69,7 +69,7 @@ main{padding-block:28px 80px}
 .chip{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--ln);background:var(--bg);color:var(--ink);font:inherit;font-size:15px;cursor:pointer}
 .chip[aria-pressed=true]{background:var(--y);border-color:var(--y);color:#101418;font-weight:700}
 .chip.add{border-style:dashed;color:var(--sl)}
-.addc{display:flex;gap:8px;margin-top:10px}
+.addc{display:flex;gap:8px;margin-top:10px}.addc .btn{flex:none;white-space:nowrap}
 .acts{display:flex;gap:10px;margin-top:22px}
 .btn{min-height:48px;border:0;border-radius:12px;background:var(--ink);color:var(--bg);font:700 16px Manrope,'Noto Sans KR',sans-serif;padding:0 22px;cursor:pointer}
 .btn.big{flex:1}.btn.ghost{background:none;color:var(--ink);border:1px solid var(--ln)}.btn.sm{min-height:44px;padding:0 14px;font-size:14px}
@@ -77,6 +77,7 @@ main{padding-block:28px 80px}
 .err{color:#c62828;font-size:14px;margin:8px 0 0;min-height:1em}
 .set{margin-top:18px}.set summary{cursor:pointer;font-weight:700;min-height:28px}
 .set p{font-size:13px;color:var(--sl);margin:10px 0}
+.ce{display:grid;grid-template-columns:repeat(auto-fill,minmax(11em,1fr));gap:6px 12px}.cr{display:flex;align-items:center;gap:2px}.cr input{min-height:40px}
 .rt{display:grid;grid-template-columns:4.2em minmax(0,1fr) 9em 36px;gap:8px;align-items:center;padding:4px 0;font-size:14px}
 .rt input{min-height:40px}.rt .nm{color:var(--sl);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .x{width:36px;height:36px;border:0;border-radius:50%;background:none;color:var(--sl);font-size:20px;cursor:pointer}.x:hover{background:var(--soft);color:var(--ink)}
@@ -160,7 +161,7 @@ document.body.innerHTML=`<header class="top"><div class="wrap hd"><h1>가계부<
 <label class="f" for="base">분석에 쓸 기준 통화</label><select id="base" class="t"></select>
 <div class="h3">환율 (1단위 = 몇 원)</div><p id="rnote"></p><div id="rates"></div>
 <div class="addc"><input id="nc" class="t" placeholder="통화 코드 (예: AUD)" maxlength="3" style="text-transform:uppercase"><input id="nr" class="t n" inputmode="decimal" placeholder="1단위 = 원"><button type="button" class="btn ghost sm" id="ncok">추가</button></div>
-<div class="h3">카테고리 정리</div><div id="catedit"></div>
+<div class="h3">카테고리 정리</div><p>이름을 고친 뒤 Enter를 누르거나 칸 밖을 누르면 바뀌어요. 지난 기록의 카테고리 이름도 함께 바뀌어요. ×는 목록에서만 빼고, 지난 기록은 그대로 둬요.</p><div id="catedit"></div>
 <div class="h3">백업</div><p>기록은 이 기기의 이 브라우저에만 저장돼요. 브라우저 기록·캐시를 지우면 사라지니, 가끔 백업 파일로 저장해 두세요. 다른 기기로 옮길 때도 백업 파일을 불러오면 돼요.</p><div class="chips"><button type="button" class="btn ghost sm" id="bk">백업 파일 저장</button><label class="btn ghost sm" style="display:inline-flex;align-items:center">백업 불러오기<input type="file" id="imp" accept=".json,application/json" hidden></label><button type="button" class="btn ghost sm" id="csvf">엑셀용 CSV 저장</button><button type="button" class="btn ghost sm" id="csv">CSV 복사</button></div></details>
 </div><div><h2>최근 내역</h2><input id="q" class="t" type="search" placeholder="메모·카테고리 검색"><div id="list"></div></div></section>
 <section id="v-analysis" hidden><div class="ctrl"><div class="seg" id="mode"><button type="button" data-m="w">주</button><button type="button" data-m="m">월</button><button type="button" data-m="y">년</button></div>
@@ -232,7 +233,7 @@ return `<div class="day"><span>${dd.getMonth()+1}월 ${dd.getDate()}일 (${W[dd.
 function renderSet(){$('#base').innerHTML=Object.keys(S.rates).map(c=>`<option value="${esc(c)}"${c===S.base?' selected':''}>${esc(c)} · ${esc(CUR[c]||c)}</option>`).join('');
 $('#rnote').textContent='기본값은 '+(S.ratesNote||'대략값')+'이에요. 오늘 환율로 고쳐 쓰세요. 여행이 아닌 기록은 적을 때의 환율로 고정되고, 여행 기록은 「여행」 탭에서 정한 그 여행의 환율을 따라요.';
 $('#rates').innerHTML=Object.keys(S.rates).map(c=>`<div class="rt"><b class="n">${esc(c)}</b><span class="nm">${esc(CUR[c]||'')}</span><input class="t n" inputmode="decimal" data-rate="${esc(c)}" value="${esc(S.rates[c])}" ${c==='KRW'?'disabled':''} aria-label="${esc(c)} 환율">${c==='KRW'||c===S.base?'<span></span>':`<button type="button" class="x" data-rc="${esc(c)}" aria-label="${esc(c)} 삭제">×</button>`}</div>`).join('');
-$('#catedit').innerHTML=['exp','inc'].map(t=>`<p>${t==='exp'?'지출':'수입'}</p><div class="chips">`+S.cats[t].map(c=>`<button type="button" class="chip" data-dc="${esc(c)}" data-dt="${t}" aria-label="${esc(c)} 삭제">${esc(c)} ×</button>`).join('')+'</div>').join('')}
+$('#catedit').innerHTML=['exp','inc'].map(t=>`<p><b>${t==='exp'?'지출':'수입'}</b></p><div class="ce">`+S.cats[t].map(c=>`<div class="cr"><input class="t" maxlength="14" value="${esc(c)}" data-ce="${esc(c)}" data-dt="${t}" aria-label="${esc(c)} 이름"><button type="button" class="x" data-dc="${esc(c)}" data-dt="${t}" aria-label="${esc(c)} 삭제">×</button></div>`).join('')+'</div>').join('')}
 function rng(m,a){const d=pd(a);let s,e;if(m==='w'){s=new Date(d);s.setDate(d.getDate()-((d.getDay()+6)%7));e=new Date(s);e.setDate(s.getDate()+7)}else if(m==='m'){s=new Date(d.getFullYear(),d.getMonth(),1);e=new Date(d.getFullYear(),d.getMonth()+1,1)}else{s=new Date(d.getFullYear(),0,1);e=new Date(d.getFullYear()+1,0,1)}return[s,e]}
 function shift(m,a,n){const d=pd(a);if(m==='w')d.setDate(d.getDate()+7*n);else if(m==='m'){d.setDate(1);d.setMonth(d.getMonth()+n)}else{d.setMonth(0,1);d.setFullYear(d.getFullYear()+n)}return iso(d)}
 function lab(m,[s,e],sh){if(m==='y')return s.getFullYear()+(sh?'':'년');if(m==='m')return sh?(s.getMonth()+1)+'월':s.getFullYear()+'년 '+(s.getMonth()+1)+'월';const l=new Date(e);l.setDate(l.getDate()-1);return sh?(s.getMonth()+1)+'/'+s.getDate():`${s.getFullYear()}. ${s.getMonth()+1}. ${s.getDate()} – ${l.getMonth()+1}. ${l.getDate()}`}
@@ -300,6 +301,11 @@ $('#base').onchange=e=>{S.base=e.target.value;commit('기준 통화: '+S.base)};
 $('#rates').addEventListener('change',e=>{const c=e.target.dataset.rate;if(!c)return;const v=parseFloat(e.target.value.replace(/,/g,''));if(v>0){S.rates[c]=v;S.ratesNote='직접 입력한 값';commit(c+' 환율을 바꿨어요')}else e.target.value=S.rates[c]});
 $('#rates').addEventListener('click',e=>{const c=e.target.dataset&&e.target.dataset.rc;if(!c)return;const v=S.rates[c];delete S.rates[c];commit(c+' 삭제',()=>{S.rates[c]=v;commit('되돌렸어요')})});
 $('#ncok').onclick=()=>{const c=$('#nc').value.trim().toUpperCase(),v=parseFloat($('#nr').value.replace(/,/g,''));if(!/^[A-Z]{3}$/.test(c)||!(v>0)){toast('세 글자 통화 코드와 환율을 넣어 주세요');return}S.rates[c]=v;$('#nc').value='';$('#nr').value='';commit(c+' 추가했어요')};
+$('#catedit').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.ce!=null){e.preventDefault();e.target.blur()}});
+$('#catedit').addEventListener('change',e=>{const el=e.target,o=el.dataset.ce,t=el.dataset.dt;if(o==null)return;const n=el.value.trim();if(!n||n===o){el.value=o;return}
+const L=S.cats[t],i=L.indexOf(o);if(i<0)return;const merge=L.includes(n),snapC=L.slice(),hit=S.entries.filter(x=>x.t===t&&x.cat===o);
+if(merge)L.splice(i,1);else L[i]=n;hit.forEach(x=>x.cat=n);if(ui.cat===o)ui.cat=n;
+commit(merge?'‘'+o+'’ 기록 '+hit.length+'건을 ‘'+n+'’에 합쳤어요':'‘'+o+'’ → ‘'+n+'’ (기록 '+hit.length+'건 함께 변경)',()=>{S.cats[t]=snapC;hit.forEach(x=>x.cat=o);commit('되돌렸어요')})});
 $('#catedit').addEventListener('click',e=>{const b=e.target.closest('[data-dc]');if(!b)return;const t=b.dataset.dt,c=b.dataset.dc,L=S.cats[t];if(L.length<2){toast('카테고리는 하나 이상 있어야 해요');return}const i=L.indexOf(c);L.splice(i,1);commit('‘'+c+'’ 삭제 (지난 기록은 그대로)',()=>{L.splice(i,0,c);commit('되돌렸어요')})});
 $('#mode').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;ui.mode=b.dataset.m;renderA()});
 $('#prev').onclick=()=>{ui.anchor=shift(ui.mode,ui.anchor,-1);renderA()};$('#next').onclick=()=>{ui.anchor=shift(ui.mode,ui.anchor,1);renderA()};$('#now').onclick=()=>{ui.anchor=today();renderA()};
