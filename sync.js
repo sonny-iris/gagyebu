@@ -1,6 +1,6 @@
 // 가계부 기기 간 동기화 (Firebase 이메일 로그인 + Firestore)
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
-const VER = 'v10';
+const VER = 'v11';
 const LSg = k => { try { return JSON.parse(localStorage.getItem(k)) } catch (e) { return null } };
 const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -65,15 +65,13 @@ function panel() {
     $('#reB').onclick = async () => {
       say('서버에 연결해 보는 중…');
       try {
-        await F.disableNetwork(db); await F.enableNetwork(db);
         const t0 = Date.now();
-        const snap = await Promise.race([F.getDocFromServer(F.doc(db, 'users', uid, 'meta', 'settings')), new Promise((_, no) => setTimeout(() => no({ code: 'timeout' }), 15000))]);
-        const n = (await Promise.race([F.getDocsFromServer(F.collection(db, 'users', uid, 'entries')), new Promise((_, no) => setTimeout(() => no({ code: 'timeout' }), 15000))])).size;
+        const [snap, n] = await Promise.race([(async () => { await F.enableNetwork(db); const s1 = await F.getDocFromServer(F.doc(db, 'users', uid, 'meta', 'settings')); const s2 = await F.getDocsFromServer(F.collection(db, 'users', uid, 'entries')); return [s1, s2.size] })(), new Promise((_, no) => setTimeout(() => no({ code: 'timeout' }), 20000))]);
         push();
         say('서버 연결 OK (' + (Date.now() - t0) + 'ms) · 서버에 있는 기록 ' + n + '건' + (snap.exists() ? '' : ' · 설정 없음'));
       } catch (e) {
         const c = e.code || e.message || '';
-        say(c === 'timeout' || c === 'unavailable' ? '서버가 15초 동안 응답하지 않았어요. 와이파이↔데이터를 바꿔 보거나, 크롬에 열린 가계부 탭을 모두 닫고 앱을 다시 열어 주세요.'
+        say(c === 'timeout' || c === 'unavailable' ? '서버가 20초 동안 응답하지 않았어요. 와이파이↔데이터를 바꿔 보거나, 크롬에 열린 가계부 탭을 모두 닫고 앱을 다시 열어 주세요.'
           : c === 'permission-denied' ? 'Firestore 규칙이 막고 있어요. 규칙 탭 내용을 확인해 주세요. (permission-denied)'
           : /not.?found|does not exist/i.test(c + (e.message || '')) ? 'Firestore 데이터베이스를 찾을 수 없어요. 콘솔에서 데이터베이스가 만들어졌는지 확인해 주세요.'
           : '연결 실패: ' + c, 1);
@@ -103,43 +101,54 @@ function panel() {
 
 const setOf = S => JSON.parse(JSON.stringify({ base: S.base, lastCur: S.lastCur, rates: S.rates, ratesNote: S.ratesNote || '', cats: S.cats, trips: S.trips.filter(t => !t.s) }));
 
+let pend = { s: {}, d: {} }, seq = 0;
+const savePend = () => { if (uid) LSs('gb-pend-' + uid, pend) };
 function push() {
   if (!uid || !ready) return;
   const S = gb.S, ops = [];
   const cur = new Map(S.entries.filter(x => !x.s).map(x => [x.id, stable(x)]));
-  cur.forEach((j, id) => { if (synced.get(id) !== j) ops.push(['set', F.doc(db, 'users', uid, 'entries', id), JSON.parse(j)]) });
-  synced.forEach((j, id) => { if (!cur.has(id)) ops.push(['del', F.doc(db, 'users', uid, 'entries', id)]) });
+  cur.forEach((j, id) => { if (synced.get(id) !== j) ops.push(['set', id, JSON.parse(j)]) });
+  synced.forEach((j, id) => { if (!cur.has(id)) ops.push(['del', id]) });
   const sj = stable(setOf(S));
-  if (sj !== setJ) { ops.push(['set', F.doc(db, 'users', uid, 'meta', 'settings'), JSON.parse(sj)]); setJ = sj }
+  const setOp = sj !== setJ; if (setOp) setJ = sj;
   synced = cur;
-  for (let i = 0; i < ops.length; i += 400) {
-    const b = F.writeBatch(db);
-    ops.slice(i, i + 400).forEach(o => o[0] === 'set' ? b.set(o[1], o[2]) : b.delete(o[1]));
-    b.commit().catch(e => { console.error(e); stat('동기화 오류 — 다시 로그인해 주세요', 'wait') });
+  if (!ops.length && !setOp) return;
+  const my = ++seq;
+  ops.forEach(o => { if (o[0] === 'set') { pend.s[o[1]] = my; delete pend.d[o[1]] } else { pend.d[o[1]] = my; delete pend.s[o[1]] } });
+  savePend();
+  const all = ops.map(o => o[0] === 'set' ? ['set', F.doc(db, 'users', uid, 'entries', o[1]), o[2], o[1]] : ['del', F.doc(db, 'users', uid, 'entries', o[1]), null, o[1]]);
+  if (setOp) all.push(['set', F.doc(db, 'users', uid, 'meta', 'settings'), JSON.parse(sj), null]);
+  for (let i = 0; i < all.length; i += 400) {
+    const part = all.slice(i, i + 400), b = F.writeBatch(db);
+    part.forEach(o => o[0] === 'set' ? b.set(o[1], o[2]) : b.delete(o[1]));
+    b.commit().then(() => {
+      part.forEach(o => { if (!o[3]) return; if (pend.s[o[3]] === my) delete pend.s[o[3]]; if (pend.d[o[3]] === my) delete pend.d[o[3]] });
+      savePend(); if (!Object.keys(pend.s).length && !Object.keys(pend.d).length) stat('동기화됨', 'on');
+    }).catch(e => { console.error(e); stat('동기화 오류 — ' + (e.code || ''), 'wait') });
   }
-  if (ops.length) stat(navigator.onLine ? '동기화 중…' : '오프라인 — 연결되면 올라가요', 'wait');
+  stat(navigator.onLine ? '동기화 중…' : '오프라인 — 연결되면 올라가요', 'wait');
 }
 window.__gbPush = push;
 
 function attach() {
   const S = gb.S, mig = !LSg('gb-mig-' + uid);
+  pend = LSg('gb-pend-' + uid) || { s: {}, d: {} }; pend.s = pend.s || {}; pend.d = pend.d || {};
   const local = { entries: S.entries.filter(x => !x.s), trips: S.trips.filter(t => !t.s), cats: JSON.parse(JSON.stringify(S.cats)) };
   S.entries = local.entries; S.trips = local.trips; S.sample = false;
-  let fS = true, fE = true, gotS = false, gotE = false; const M = {};
+  if (!LSg('gb-v11-' + uid)) { local.entries.forEach(x => { if (!pend.s[x.id]) pend.s[x.id] = -1 }); savePend(); LSs('gb-v11-' + uid, 1) }
+  let fS = true, fE = true, gotS = false, gotE = false, srvS = false, srvE = false; const M = {};
   const after = (meta, key) => {
     if (meta) M[key] = meta;
     if (!(gotS && gotE)) return;
     ready = true; push(); gb.save(); gb.render();
-    const ms = Object.values(M);
-    if (ms.length) {
-      const pend = ms.some(m => m.hasPendingWrites), cache = ms.some(m => m.fromCache);
-      if (pend) stat(navigator.onLine ? '동기화 중…' : '오프라인 — 연결되면 올라가요', 'wait');
-      else if (cache) stat(navigator.onLine ? '서버 연결 중…' : '오프라인 · 이 기기 기록으로 보여요', 'wait');
-      else stat('동기화됨', 'on');
-    }
+    const ms = Object.values(M), cache = ms.some(m => m.fromCache), np = Object.keys(pend.s).length + Object.keys(pend.d).length;
+    if (!srvS || !srvE || cache) stat(navigator.onLine ? '서버 연결 중…' : '오프라인 · 이 기기 기록으로 보여요', 'wait');
+    else if (np || ms.some(m => m.hasPendingWrites)) stat('동기화 중…', 'wait');
+    else stat('동기화됨', 'on');
   };
   unsubs.push(F.onSnapshot(F.doc(db, 'users', uid, 'meta', 'settings'), { includeMetadataChanges: true }, snap => {
-    const first = fS; fS = false;
+    if (snap.metadata.fromCache && !srvS) { if (!gotS) setJ = stable(setOf(S)); gotS = true; after(snap.metadata, 's'); return }
+    const first = fS; fS = false; srvS = true;
     if (snap.exists()) {
       const d = snap.data();
       if (first && mig) {
@@ -157,15 +166,20 @@ function attach() {
     gotS = true; after(snap.metadata, 's');
   }, e => { console.error(e); stat('동기화 오류 — ' + (e.code || ''), 'wait'); say('동기화 오류: ' + (e.code || e.message), 1) }));
   unsubs.push(F.onSnapshot(F.collection(db, 'users', uid, 'entries'), { includeMetadataChanges: true }, snap => {
-    const docs = snap.docs.map(d => d.data());
-    synced = new Map(snap.docs.map(d => [d.id, stable(d.data())]));
-    if (fE) {
-      fE = false;
-      if (mig) { const ids = new Set(docs.map(x => x.id)); local.entries.forEach(x => { if (!ids.has(x.id)) docs.push(x) }); LSs('gb-mig-' + uid, 1) }
+    if (snap.metadata.fromCache && !srvE) {
+      if (!gotE) synced = new Map(S.entries.filter(x => !x.s && !pend.s[x.id]).map(x => [x.id, stable(x)]));
+      gotE = true; after(snap.metadata, 'e'); return;
     }
-    S.entries = docs;
+    srvE = true;
+    const docs = new Map(snap.docs.map(d => [d.id, d.data()]));
+    synced = new Map(snap.docs.map(d => [d.id, stable(d.data())]));
+    if (fE) { fE = false; if (mig) { local.entries.forEach(x => { if (!docs.has(x.id)) docs.set(x.id, x) }); LSs('gb-mig-' + uid, 1) } }
+    const cur = new Map(S.entries.map(x => [x.id, x]));
+    Object.keys(pend.s).forEach(id => { const x = cur.get(id); if (x) docs.set(id, x) });
+    Object.keys(pend.d).forEach(id => docs.delete(id));
+    S.entries = [...docs.values()];
     gotE = true; after(snap.metadata, 'e');
-  }, e => { console.error(e); stat('동기화 오류 — 규칙 설정을 확인해 주세요', 'wait') }));
+  }, e => { console.error(e); stat('동기화 오류 — ' + (e.code || ''), 'wait'); say('동기화 오류: ' + (e.code || e.message), 1) }));
 }
 function detach() {
   unsubs.forEach(u => u()); unsubs = []; ready = false; synced = new Map(); setJ = null;
@@ -180,7 +194,7 @@ async function start() {
     A = a; F = f;
     const app = ap.initializeApp(cfg);
     auth = A.getAuth(app);
-    db = F.initializeFirestore(app, { experimentalForceLongPolling: true, localCache: F.persistentLocalCache({ tabManager: F.persistentSingleTabManager({ forceOwnership: true }) }) });
+    db = F.initializeFirestore(app, { experimentalForceLongPolling: true, localCache: F.memoryLocalCache() });
     if (window.GB_EMU) { A.connectAuthEmulator(auth, window.GB_EMU.auth, { disableWarnings: true }); F.connectFirestoreEmulator(db, '127.0.0.1', window.GB_EMU.fs) }
   } catch (e) { console.error(e); A = null; window.__gbStatus = null; gb.status(); return }
   A.onAuthStateChanged(auth, u => {
