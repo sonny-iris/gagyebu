@@ -1,6 +1,6 @@
 // 가계부 기기 간 동기화 (Firebase 이메일 로그인 + Firestore)
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
-const VER = 'v14';
+const VER = 'v15';
 const LSg = k => { try { return JSON.parse(localStorage.getItem(k)) } catch (e) { return null } };
 const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -140,7 +140,17 @@ function attach() {
   const after = (meta, key) => {
     if (meta) M[key] = meta;
     if (!(gotS && gotE)) return;
-    ready = true; push(); gb.save(); gb.render();
+    ready = true;
+    if (srvS && srvE && !LSg('gb-catfix-' + uid)) {
+      let n = 0;
+      for (const ty of ['exp', 'inc']) {
+        const L = S.cats[ty] = S.cats[ty] || [];
+        S.entries.filter(x => x.t === ty && x.cat).forEach(x => { if (!L.includes(x.cat)) { L.push(x.cat); n++ } });
+      }
+      LSs('gb-catfix-' + uid, 1);
+      if (n) setTimeout(() => gb.toast('내역에 있던 카테고리 ' + n + '개를 목록에 되살렸어요'), 600);
+    }
+    push(); gb.save(); gb.render();
     const ms = Object.values(M), cache = ms.some(m => m.fromCache), np = Object.keys(pend.s).length + Object.keys(pend.d).length;
     if (!srvS || !srvE || cache) stat(navigator.onLine ? '서버 연결 중…' : '오프라인 · 이 기기 기록으로 보여요', 'wait');
     else if (np || ms.some(m => m.hasPendingWrites)) stat('동기화 중…', 'wait');
