@@ -157,6 +157,9 @@ main.wrap{padding-top:28px;padding-bottom:150px}.toast{bottom:calc(100px + env(s
 #cats{gap:6px}#cats .chip{min-height:38px;padding:0 12px;font-size:14px}
 }
 @media(max-width:600px){.ctrl{flex-direction:column;align-items:stretch}.ctrl .seg{display:grid;grid-template-columns:repeat(3,1fr)}.nav strong{flex:1;min-width:0}}
+button.br{width:100%;background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:12px}button.br:hover .k{text-decoration:underline}
+.chev{display:inline-block;width:8px;height:8px;border-right:2px solid var(--sl);border-bottom:2px solid var(--sl);transform:rotate(-45deg);margin-left:10px;vertical-align:2px;transition:transform .2s}button.br[aria-expanded=true] .chev{transform:rotate(45deg);vertical-align:4px}
+.bd{margin:0 0 14px;padding:4px 14px;background:var(--soft);border-radius:12px}.bd .ln:last-child{border-bottom:0}.bd .s{line-height:1.5}
 @media(prefers-reduced-motion:reduce){.fill{transition:none}}`;
 document.head.insertAdjacentHTML('beforeend','<style>'+CSS+'</style>');
 const S=JSON.parse(document.getElementById('state').textContent);
@@ -276,6 +279,11 @@ function shift(m,a,n){const d=pd(a);if(m==='w')d.setDate(d.getDate()+7*n);else i
 function lab(m,[s,e],sh){if(m==='y')return s.getFullYear()+(sh?'':'년');if(m==='m')return sh?(s.getMonth()+1)+'월':s.getFullYear()+'년 '+(s.getMonth()+1)+'월';const l=new Date(e);l.setDate(l.getDate()-1);return sh?(s.getMonth()+1)+'/'+s.getDate():`${s.getFullYear()}. ${s.getMonth()+1}. ${s.getDate()} – ${l.getMonth()+1}. ${l.getDate()}`}
 const inR=(x,[s,e])=>{const d=pd(x.d);return d>=s&&d<e};
 const sum=a=>a.reduce((s,x)=>s+toB(x),0);
+function catDetail(xs){const g={};xs.forEach(x=>{const m=(x.m||'').trim()||'(메모 없음)';(g[m]=g[m]||[]).push(x)});
+const rows=Object.entries(g).map(([m,a])=>({m,a,v:sum(a)})).sort((p,q)=>q.v-p.v||q.a.length-p.a.length);
+return '<div class="bd">'+rows.map(r=>{const ds=[...new Set(r.a.map(x=>x.d).sort())].map(d=>{const t=pd(d);return (t.getMonth()+1)+'/'+t.getDate()});
+const fx=r.a.some(x=>x.c!==S.base)?' · '+esc(multi(r.a)):'';
+return `<div class="ln"><span><span>${esc(r.m)} <span class="s">${r.a.length}건${fx}<br>${esc(ds.slice(0,8).join(', ')+(ds.length>8?' 외 '+(ds.length-8)+'일':''))}</span></span></span><b class="n">${esc(fmt(r.v))}</b></div>`}).join('')+'</div>'}
 function renderA(){const U={w:'주',m:'달',y:'해'}[ui.mode];
 for(const b of document.querySelectorAll('#mode button'))b.setAttribute('aria-pressed',b.dataset.m===ui.mode);
 const r=rng(ui.mode,ui.anchor);$('#plab').textContent=lab(ui.mode,r);
@@ -286,7 +294,7 @@ const tm=new Date();tm.setHours(0,0,0,0);tm.setDate(tm.getDate()+1);let end=r[1]
 $('#kChg').textContent=(P?(T>=P?'▲ ':'▼ ')+Math.abs(Math.round((T-P)/P*100))+'% 지난 '+U+' 대비':'지난 '+U+' 기록 없음')+' · 하루 평균 '+fmt(T/days);
 const g={};ex.forEach(x=>{g[x.cat]=g[x.cat]||{v:0,n:0,xs:[]};g[x.cat].v+=toB(x);g[x.cat].n++;g[x.cat].xs.push(x)});
 const gs=Object.entries(g).sort((a,b)=>b[1].v-a[1].v),mx=gs.length?gs[0][1].v:1;
-$('#bars').innerHTML=gs.length?gs.map(([k,o])=>`<div class="br k-${ck(k)}">${ico(k)}<div><div class="bt"><span class="k" title="${esc(k)}">${esc(k)}</span><span class="a n">${esc(fmt(o.v))}</span></div><div class="track"><div class="fill" style="width:${(o.v/mx*100).toFixed(1)}%"></div></div><span class="p">${Math.round(o.v/T*100)}% · ${o.n}건${o.xs.some(x=>x.c!==S.base)?' · '+esc(multi(o.xs)):''}</span></div></div>`).join(''):'<p class="empty">이 기간엔 지출 기록이 없어요.</p>';
+$('#bars').innerHTML=gs.length?gs.map(([k,o])=>`<button type="button" class="br k-${ck(k)}" data-bc="${esc(k)}" aria-expanded="${ui.openCat===k}">${ico(k)}<div><div class="bt"><span class="k" title="${esc(k)}">${esc(k)}<i class="chev" aria-hidden="true"></i></span><span class="a n">${esc(fmt(o.v))}</span></div><div class="track"><div class="fill" style="width:${(o.v/mx*100).toFixed(1)}%"></div></div><span class="p">${Math.round(o.v/T*100)}% · ${o.n}건${o.xs.some(x=>x.c!==S.base)?' · '+esc(multi(o.xs)):''}</span></div></button>`+(ui.openCat===k?catDetail(o.xs):'')).join(''):'<p class="empty">이 기간엔 지출 기록이 없어요.</p>';
 $('#top').innerHTML=ex.length?ex.slice().sort((a,b)=>toB(b)-toB(a)).slice(0,5).map(x=>`<div class="ln"><span>${ico(x.cat,1)}<span>${esc(x.cat)} <span class="s">${pd(x.d).getMonth()+1}/${pd(x.d).getDate()} ${esc(x.m)}</span></span></span><b class="n">${esc(fmt(toB(x)))}</b></div>`).join(''):'<p class="empty">—</p>';
 const bc={};es.forEach(x=>{const k=x.c+'|'+x.t;bc[k]=bc[k]||{c:x.c,t:x.t,a:0,b:0};bc[k].a+=x.a;bc[k].b+=toB(x)});
 $('#byc').innerHTML=Object.values(bc).length?Object.values(bc).sort((a,b)=>b.b-a.b).map(o=>`<div class="ln"><span>${esc(o.c)} <span class="s">${o.t==='exp'?'지출':'수입'}${o.c===S.base?'':' · ≈ '+esc(fmt(o.b))}</span></span><b class="n">${esc(fmt(o.a,o.c))}</b></div>`).join(''):'<p class="empty">—</p>';
@@ -356,6 +364,7 @@ const L=S.cats[t],i=L.indexOf(o);if(i<0)return;const merge=L.includes(n),snapC=L
 if(merge)L.splice(i,1);else L[i]=n;hit.forEach(x=>x.cat=n);if(ui.cat===o)ui.cat=n;
 commit(merge?'‘'+o+'’ 기록 '+hit.length+'건을 ‘'+n+'’에 합쳤어요':'‘'+o+'’ → ‘'+n+'’ (기록 '+hit.length+'건 함께 변경)',()=>{S.cats[t]=snapC;hit.forEach(x=>x.cat=o);commit('되돌렸어요')})});
 $('#catedit').addEventListener('click',e=>{const b=e.target.closest('[data-dc]');if(!b)return;const t=b.dataset.dt,c=b.dataset.dc,L=S.cats[t];if(L.length<2){toast('카테고리는 하나 이상 있어야 해요');return}const i=L.indexOf(c);L.splice(i,1);commit('‘'+c+'’ 삭제 (지난 기록은 그대로)',()=>{L.splice(i,0,c);commit('되돌렸어요')})});
+$('#bars').addEventListener('click',e=>{const b=e.target.closest('[data-bc]');if(!b)return;ui.openCat=ui.openCat===b.dataset.bc?null:b.dataset.bc;renderA()});
 $('#mode').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;ui.mode=b.dataset.m;renderA()});
 $('#prev').onclick=()=>{ui.anchor=shift(ui.mode,ui.anchor,-1);renderA()};$('#next').onclick=()=>{ui.anchor=shift(ui.mode,ui.anchor,1);renderA()};$('#now').onclick=()=>{ui.anchor=today();renderA()};
 $('#svg').addEventListener('click',e=>{const i=e.target.dataset&&e.target.dataset.i;if(i!=null){ui.anchor=trend[+i].a;renderA()}});
