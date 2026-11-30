@@ -14,6 +14,8 @@ const ERR = {
   'auth/missing-password': '비밀번호를 넣어 주세요.',
   'auth/network-request-failed': '인터넷 연결을 확인해 주세요. 로그인은 처음 한 번 인터넷이 필요해요.',
   'auth/too-many-requests': '시도가 많았어요. 잠시 후 다시 해 주세요.',
+  'auth/configuration-not-found': 'Firebase에서 Authentication을 아직 시작하지 않았어요. 콘솔 → Authentication → 시작하기를 눌러 주세요.',
+  'timeout': '서버 응답이 없어요. 인터넷을 확인하고, 앱을 완전히 닫았다가 다시 열어 주세요.',
   'auth/operation-not-allowed': 'Firebase에서 이메일/비밀번호 로그인이 아직 꺼져 있어요.'
 };
 
@@ -22,13 +24,14 @@ const $ = s => document.querySelector(s);
 let A, F, auth, db, user = null, uid = null, ready = false, unsubs = [], synced = new Map(), setJ = null, busy = false, msg = '';
 
 const css = `.sbtn{min-height:40px;border:1px solid var(--ln);border-radius:999px;background:none;color:var(--ink);font:inherit;font-size:14px;font-weight:500;padding:0 14px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
-.sbtn i{width:9px;height:9px;border-radius:50%;background:var(--bar);display:inline-block}.sbtn.on i{background:#1fa463}.sbtn.wait i{background:var(--y)}
+.sbtn i{width:9px;height:9px;border-radius:50%;background:var(--bar);display:inline-block}.sbtn.on i{background:#1fa463}.sbtn.wait i{background:#ffd84a}
+@media(max-width:780px){.sbtn{min-height:36px;padding:0 12px}}
 #syncP{padding-top:18px}.sp{max-width:560px}.sp h2{margin-bottom:6px}.sp p{color:var(--sl);font-size:14px;margin:6px 0 14px}
 .sp .row2{margin-bottom:6px}.sp .acts{flex-wrap:wrap}.sp .msg{font-size:14px;min-height:1.2em;margin:10px 0 0;color:var(--ink)}.sp .msg.bad{color:#c62828}
 .sp textarea{width:100%;min-height:120px;font:13px/1.4 monospace;border:1px solid var(--ln);border-radius:10px;padding:10px;background:var(--bg);color:var(--ink)}
 .linkb{background:none;border:0;color:var(--sl);text-decoration:underline;font:inherit;font-size:14px;cursor:pointer;padding:8px 0;min-height:44px}`;
 document.head.insertAdjacentHTML('beforeend', '<style>' + css + '</style>');
-$('#st').insertAdjacentHTML('beforebegin', '<button type="button" class="sbtn" id="syncBtn" aria-expanded="false"><i></i><span>동기화</span></button>');
+($('#hdr') || $('.hd')).insertAdjacentHTML('afterbegin', '<button type="button" class="sbtn" id="syncBtn" aria-expanded="false"><i></i><span>동기화</span></button>');
 $('header.top').insertAdjacentHTML('afterend', '<div class="wrap" id="syncP" hidden><div class="card sp" id="spIn"></div></div>');
 $('#syncBtn').onclick = () => { const p = $('#syncP'); p.hidden = !p.hidden; $('#syncBtn').setAttribute('aria-expanded', !p.hidden); if (!p.hidden) panel() };
 
@@ -66,7 +69,7 @@ function panel() {
     const go = async fn => {
       if (busy) return; const em = $('#em').value.trim(), pw = $('#pw').value;
       busy = true; say('잠시만요…');
-      try { await fn(auth, em, pw); say('') } catch (e) { say(ERR[e.code] || '문제가 생겼어요 (' + (e.code || e.message) + ')', 1) }
+      try { await Promise.race([fn(auth, em, pw), new Promise((_, no) => setTimeout(() => no({ code: 'timeout' }), 20000))]); say('') } catch (e) { say(ERR[e.code] || '문제가 생겼어요 (' + (e.code || e.message) + ')', 1) }
       busy = false;
     };
     $('#lf').onsubmit = e => { e.preventDefault(); go(A.signInWithEmailAndPassword) };
@@ -103,13 +106,16 @@ function attach() {
   const S = gb.S, mig = !LSg('gb-mig-' + uid);
   const local = { entries: S.entries.filter(x => !x.s), trips: S.trips.filter(t => !t.s), cats: JSON.parse(JSON.stringify(S.cats)) };
   S.entries = local.entries; S.trips = local.trips; S.sample = false;
-  let fS = true, fE = true, gotS = false, gotE = false;
-  const after = (meta) => {
+  let fS = true, fE = true, gotS = false, gotE = false; const M = {};
+  const after = (meta, key) => {
+    if (meta) M[key] = meta;
     if (!(gotS && gotE)) return;
     ready = true; push(); gb.save(); gb.render();
-    if (meta) {
-      if (meta.hasPendingWrites) stat(navigator.onLine ? '동기화 중…' : '오프라인 — 연결되면 올라가요', 'wait');
-      else if (meta.fromCache) stat(navigator.onLine ? '서버 연결 중…' : '오프라인 · 이 기기 기록으로 보여요', 'wait');
+    const ms = Object.values(M);
+    if (ms.length) {
+      const pend = ms.some(m => m.hasPendingWrites), cache = ms.some(m => m.fromCache);
+      if (pend) stat(navigator.onLine ? '동기화 중…' : '오프라인 — 연결되면 올라가요', 'wait');
+      else if (cache) stat(navigator.onLine ? '서버 연결 중…' : '오프라인 · 이 기기 기록으로 보여요', 'wait');
       else stat('동기화됨', 'on');
     }
   };
@@ -129,7 +135,7 @@ function attach() {
       S.trips = (d.trips || []).map(t => (t.rates = t.rates || {}, t));
       setJ = first && mig ? null : stable(setOf(S));
     } else setJ = null;
-    gotS = true; after(snap.metadata);
+    gotS = true; after(snap.metadata, 's');
   }, e => { console.error(e); stat('동기화 오류 — 규칙 설정을 확인해 주세요', 'wait') }));
   unsubs.push(F.onSnapshot(F.collection(db, 'users', uid, 'entries'), { includeMetadataChanges: true }, snap => {
     const docs = snap.docs.map(d => d.data());
@@ -139,7 +145,7 @@ function attach() {
       if (mig) { const ids = new Set(docs.map(x => x.id)); local.entries.forEach(x => { if (!ids.has(x.id)) docs.push(x) }); LSs('gb-mig-' + uid, 1) }
     }
     S.entries = docs;
-    gotE = true; after(snap.metadata);
+    gotE = true; after(snap.metadata, 'e');
   }, e => { console.error(e); stat('동기화 오류 — 규칙 설정을 확인해 주세요', 'wait') }));
 }
 function detach() {
