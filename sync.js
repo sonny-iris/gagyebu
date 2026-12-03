@@ -1,6 +1,6 @@
 // 가계부 기기 간 동기화 (Firebase 이메일 로그인 + Firestore)
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
-const VER = 'v17';
+const VER = 'v18';
 const LSg = k => { try { return JSON.parse(localStorage.getItem(k)) } catch (e) { return null } };
 const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -99,7 +99,7 @@ function panel() {
   if (msg) say(msg.replace(/^!/, ''), msg[0] === '!');
 }
 
-const setOf = S => JSON.parse(JSON.stringify({ base: S.base, lastCur: S.lastCur, rates: S.rates, ratesNote: S.ratesNote || '', cats: S.cats, trips: S.trips.filter(t => !t.s) }));
+const setOf = S => JSON.parse(JSON.stringify({ base: S.base, lastCur: S.lastCur, rates: S.rates, ratesNote: S.ratesNote || '', cats: S.cats, pays: S.pays || [], trips: S.trips.filter(t => !t.s) }));
 
 let pend = { s: {}, d: {} }, seq = 0;
 const savePend = () => { if (uid) LSs('gb-pend-' + uid, pend) };
@@ -133,7 +133,7 @@ window.__gbPush = push;
 function attach() {
   const S = gb.S, mig = !LSg('gb-mig-' + uid);
   pend = LSg('gb-pend-' + uid) || { s: {}, d: {} }; pend.s = pend.s || {}; pend.d = pend.d || {};
-  const local = { entries: S.entries.filter(x => !x.s), trips: S.trips.filter(t => !t.s), cats: JSON.parse(JSON.stringify(S.cats)) };
+  const local = { entries: S.entries.filter(x => !x.s), trips: S.trips.filter(t => !t.s), cats: JSON.parse(JSON.stringify(S.cats)), pays: (S.pays || []).slice() };
   S.entries = local.entries; S.trips = local.trips; S.sample = false;
   if (!LSg('gb-v11-' + uid)) { local.entries.forEach(x => { if (!pend.s[x.id]) pend.s[x.id] = -1 }); savePend(); LSs('gb-v11-' + uid, 1) }
   let fS = true, fE = true, gotS = false, gotE = false, srvS = false, srvE = false; const M = {};
@@ -166,11 +166,13 @@ function attach() {
         d.trips = (d.trips || []).concat(local.trips.filter(t => !ids.has(t.id)));
         d.cats = d.cats || { exp: [], inc: [] };
         for (const t of ['exp', 'inc']) { d.cats[t] = d.cats[t] || []; (local.cats[t] || []).forEach(c => { if (!d.cats[t].includes(c)) d.cats[t].push(c) }) }
+        d.pays = d.pays || []; (local.pays || []).forEach(c => { if (!d.pays.includes(c)) d.pays.push(c) });
         d.rates = d.rates || {}; Object.keys(S.rates || {}).forEach(c => { if (!d.rates[c]) d.rates[c] = S.rates[c] });
       }
       if (d.base) S.base = d.base; if (d.lastCur) S.lastCur = d.lastCur;
       if (d.rates) S.rates = d.rates; if (d.ratesNote) S.ratesNote = d.ratesNote;
       if (d.cats && d.cats.exp && d.cats.exp.length) S.cats = d.cats;
+      if (d.pays && d.pays.length) S.pays = d.pays;
       S.trips = (d.trips || []).map(t => (t.rates = t.rates || {}, t));
       setJ = first ? null : stable(setOf(S));
     } else setJ = null;
