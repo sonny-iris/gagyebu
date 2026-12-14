@@ -230,7 +230,7 @@ function merchant(t,es){const clean=t.replace(/\[[^\]]*발신\]/g,' ').replace(/
  for(const l of clean.split(/\n/).map(x=>x.trim()))if(l&&!bad.test(l)&&/[가-힣A-Za-z]/.test(l))return cut(l).slice(0,30);
  if(m=clean.match(/([가-힣A-Za-z][^\n\d]{1,30}?)\s+[0-9][0-9,]*\s*원/)){const c=cut(m[1]);if(c&&!bad.test(c))return c}
  return ''}
-function parseNote(text,title,app,at){const t=String(text||''),all=(title||'')+' '+t+' '+(app||'');
+function parseNote(text,title,app,at){const t=String(text||'').replace(/¶/g,'\n'),all=(title||'')+' '+t+' '+(app||'');
  if(AP.otp.test(all))return{kind:'ignore',reason:'인증번호 알림이라 무시했어요'};
  const es=AP.es.test(t)&&!/[가-힣]/.test(t),mo=money(t);
  const kind=AP.cancel.test(t)?'cancel':AP.bill.test(t)?'bill':AP.transfer.test(t)&&!/승인|compra|aprobad/i.test(t)?'transfer':AP.pay.test(all)?'pay':null;
