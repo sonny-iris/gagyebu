@@ -1,6 +1,6 @@
 // 가계부 기기 간 동기화 (Firebase 이메일 로그인 + Firestore)
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
-const VER = 'v18';
+const VER = 'v19';
 const LSg = k => { try { return JSON.parse(localStorage.getItem(k)) } catch (e) { return null } };
 const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -30,6 +30,7 @@ const css = `.sbtn{min-height:40px;border:1px solid var(--ln);border-radius:999p
 #syncP{padding-top:18px}.sp{max-width:560px}.sp h2{margin-bottom:6px}.sp p{color:var(--sl);font-size:14px;margin:6px 0 14px}
 .sp .row2{margin-bottom:6px}.sp .acts{flex-wrap:wrap}.sp .msg{font-size:14px;min-height:1.2em;margin:10px 0 0;color:var(--ink)}.sp .msg.bad{color:#c62828}
 .sp textarea{width:100%;min-height:120px;font:13px/1.4 monospace;border:1px solid var(--ln);border-radius:10px;padding:10px;background:var(--bg);color:var(--ink)}
+.sp textarea#mdT{font-size:12px;min-height:150px}.sp .aud{margin-top:16px;border-top:1px solid var(--ln);padding-top:10px}.sp .aud summary{cursor:pointer;font-weight:700}
 .linkb{background:none;border:0;color:var(--sl);text-decoration:underline;font:inherit;font-size:14px;cursor:pointer;padding:8px 0;min-height:44px}`;
 document.head.insertAdjacentHTML('beforeend', '<style>' + css + '</style>');
 ($('#hdr') || $('.hd')).insertAdjacentHTML('afterbegin', '<button type="button" class="sbtn" id="syncBtn" aria-expanded="false"><i></i><span>동기화</span></button>');
@@ -60,8 +61,11 @@ function panel() {
   if (!A) { el.innerHTML = `<h2>기기 간 동기화</h2><p>동기화 기능을 불러오지 못했어요. 인터넷에 연결된 상태에서 앱을 한 번 다시 열어 주세요.</p>`; return }
   if (user) {
     el.innerHTML = `<h2>동기화 중</h2><p><b>${esc(user.email)}</b> 계정으로 노트북·휴대폰 기록을 맞추고 있어요. 다른 기기에서도 같은 이메일로 로그인하세요. 인터넷이 없을 때 적은 기록은 연결되면 자동으로 올라가요.</p>
-<div class="acts"><button type="button" class="btn" id="reB">다시 연결하기</button><button type="button" class="btn ghost" id="outB">로그아웃</button></div><p class="msg" id="spMsg"></p><p>로그아웃하면 이 기기에서는 기록이 안 보이지만, 서버에 그대로 있어서 다시 로그인하면 돌아와요.</p>`;
+<details class="aud" id="mdD"><summary>결제 알림 자동 등록 연결 (MacroDroid)</summary><p>아래 값을 MacroDroid 변수에 붙여 넣으세요. <b>gb_rt는 비밀번호처럼 다뤄 주세요.</b> 다른 사람에게 보이면 가계부 비밀번호를 바꾸면 무효가 돼요.</p><textarea id="mdT" readonly rows="7"></textarea><div class="acts"><button type="button" class="btn ghost" id="mdC">복사하기</button></div></details><div class="acts"><button type="button" class="btn" id="reB">다시 연결하기</button><button type="button" class="btn ghost" id="outB">로그아웃</button></div><p class="msg" id="spMsg"></p><p>로그아웃하면 이 기기에서는 기록이 안 보이지만, 서버에 그대로 있어서 다시 로그인하면 돌아와요.</p>`;
     $('#outB').onclick = async () => { await A.signOut(auth) };
+    const cfg2 = window.GB_CONFIG || LSg('gb-fbcfg') || {};
+    $('#mdT').value = ['gb_uid = ' + user.uid, 'gb_rt = ' + user.refreshToken, '', '[토큰 주소]', 'https://securetoken.googleapis.com/v1/token?key=' + cfg2.apiKey, '', '[저장 주소]', 'https://firestore.googleapis.com/v1/projects/' + cfg2.projectId + '/databases/(default)/documents/users/' + user.uid + '/inbox?key=' + cfg2.apiKey].join('\n');
+    $('#mdC').onclick = () => { try { navigator.clipboard.writeText($('#mdT').value).then(() => say('복사했어요. MacroDroid에 붙여 넣으세요.'), () => { $('#mdT').select(); say('길게 눌러 직접 복사해 주세요.') }) } catch (e) { $('#mdT').select() } };
     $('#reB').onclick = async () => {
       say('서버에 연결해 보는 중…');
       try {
@@ -99,9 +103,28 @@ function panel() {
   if (msg) say(msg.replace(/^!/, ''), msg[0] === '!');
 }
 
-const setOf = S => JSON.parse(JSON.stringify({ base: S.base, lastCur: S.lastCur, rates: S.rates, ratesNote: S.ratesNote || '', cats: S.cats, pays: S.pays || [], trips: S.trips.filter(t => !t.s) }));
+const setOf = S => JSON.parse(JSON.stringify({ base: S.base, lastCur: S.lastCur, rates: S.rates, ratesNote: S.ratesNote || '', cats: S.cats, pays: S.pays || [], mrules: S.mrules || {}, budget: S.budget || 0, ratesDate: S.ratesDate || '', trips: S.trips.filter(t => !t.s) }));
 
-let pend = { s: {}, d: {} }, seq = 0;
+let pend = { s: {}, d: {} }, seq = 0, inbox = [], ibBusy = false;
+function processInbox() {
+  if (!uid || !ready || ibBusy) return;
+  const todo = inbox.filter(x => x.st === 'new' || x.st === 'force');
+  const old = Date.now() - 30 * 864e5, prune = inbox.filter(x => x.pt && x.pt < old && x.st !== 'error');
+  if (!todo.length && !prune.length) return;
+  ibBusy = true;
+  const res = todo.sort((a, b) => String(a.at).localeCompare(String(b.at))).map(x => { let r; try { r = gb.ingest(x, { force: x.st === 'force' }) } catch (e) { console.error(e); r = { st: 'error', reason: '해석 중 오류: ' + (e.message || e) } } return { x, r } });
+  const ok = res.filter(o => o.r.st === 'done').length;
+  if (res.length) gb.commit(ok ? '결제 알림 ' + ok + '건을 자동 등록했어요' : null);
+  const b = F.writeBatch(db);
+  res.forEach(({ x, r }) => { const keep = r.st === 'error' || r.st === 'skipped' || r.st === 'ignored'; b.update(F.doc(db, 'users', uid, 'inbox', x.id), { st: r.st, reason: r.reason || '', eid: r.eid || '', sum: r.sum || '', pt: Date.now(), text: keep && r.st !== 'ignored' ? String(x.text || '').slice(0, 1000) : '' }) });
+  prune.forEach(x => b.delete(F.doc(db, 'users', uid, 'inbox', x.id)));
+  b.commit().catch(e => { console.error(e) });
+  ibBusy = false;
+}
+window.__gbInboxAct = (id, act) => {
+  if (!uid) return; const ref = F.doc(db, 'users', uid, 'inbox', id);
+  (act === 'del' ? F.deleteDoc(ref) : F.updateDoc(ref, { st: act === 'force' ? 'force' : 'new' })).catch(e => gb.toast('처리하지 못했어요 (' + (e.code || '') + ')'));
+};
 const savePend = () => { if (uid) LSs('gb-pend-' + uid, pend) };
 function push() {
   if (!uid || !ready) return;
@@ -151,6 +174,7 @@ function attach() {
       if (n) setTimeout(() => gb.toast('내역에 있던 카테고리 ' + n + '개를 목록에 되살렸어요'), 600);
     }
     push(); gb.save(); gb.render();
+    if (srvS && srvE) processInbox();
     const ms = Object.values(M), cache = ms.some(m => m.fromCache), np = Object.keys(pend.s).length + Object.keys(pend.d).length;
     if (!srvS || !srvE || cache) stat(navigator.onLine ? '서버 연결 중…' : '오프라인 · 이 기기 기록으로 보여요', 'wait');
     else if (np || ms.some(m => m.hasPendingWrites)) stat('동기화 중…', 'wait');
@@ -167,12 +191,14 @@ function attach() {
         d.cats = d.cats || { exp: [], inc: [] };
         for (const t of ['exp', 'inc']) { d.cats[t] = d.cats[t] || []; (local.cats[t] || []).forEach(c => { if (!d.cats[t].includes(c)) d.cats[t].push(c) }) }
         d.pays = d.pays || []; (local.pays || []).forEach(c => { if (!d.pays.includes(c)) d.pays.push(c) });
+        d.mrules = Object.assign({}, S.mrules || {}, d.mrules || {});
         d.rates = d.rates || {}; Object.keys(S.rates || {}).forEach(c => { if (!d.rates[c]) d.rates[c] = S.rates[c] });
       }
       if (d.base) S.base = d.base; if (d.lastCur) S.lastCur = d.lastCur;
       if (d.rates) S.rates = d.rates; if (d.ratesNote) S.ratesNote = d.ratesNote;
       if (d.cats && d.cats.exp && d.cats.exp.length) S.cats = d.cats;
       if (d.pays && d.pays.length) S.pays = d.pays;
+      if (d.mrules) S.mrules = d.mrules; if (d.budget != null) S.budget = d.budget; if (d.ratesDate) S.ratesDate = d.ratesDate;
       S.trips = (d.trips || []).map(t => (t.rates = t.rates || {}, t));
       setJ = first ? null : stable(setOf(S));
     } else setJ = null;
@@ -193,8 +219,18 @@ function attach() {
     S.entries = [...docs.values()];
     gotE = true; after(snap.metadata, 'e');
   }, e => { console.error(e); stat('동기화 오류 — ' + (e.code || ''), 'wait'); say('동기화 오류: ' + (e.code || e.message), 1) }));
+  window.__gbAuto = { uid }; attachInbox();
+}
+function attachInbox() {
+  unsubs.push(F.onSnapshot(F.collection(db, 'users', uid, 'inbox'), snap => {
+    inbox = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+    window.__gbInbox = inbox; window.__gbAuto = { uid };
+    try { gb.renderAuto() } catch (e) {}
+    processInbox();
+  }, e => { console.error(e); window.__gbAuto = { uid, err: e.code || '' }; try { gb.renderAuto() } catch (_) {} }));
 }
 function detach() {
+  window.__gbAuto = null; window.__gbInbox = []; inbox = [];
   unsubs.forEach(u => u()); unsubs = []; ready = false; synced = new Map(); setJ = null;
   const S = gb.S; S.entries = []; S.trips = []; gb.save(); gb.render();
 }
