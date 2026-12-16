@@ -1,6 +1,6 @@
 // 가계부 기기 간 동기화 (Firebase 이메일 로그인 + Firestore)
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
-const VER = 'v22';
+const VER = 'v23';
 const LSg = k => { try { return JSON.parse(localStorage.getItem(k)) } catch (e) { return null } };
 const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -61,7 +61,7 @@ function panel() {
   if (!A) { el.innerHTML = `<h2>기기 간 동기화</h2><p>동기화 기능을 불러오지 못했어요. 인터넷에 연결된 상태에서 앱을 한 번 다시 열어 주세요.</p>`; return }
   if (user) {
     el.innerHTML = `<h2>동기화 중</h2><p><b>${esc(user.email)}</b> 계정으로 노트북·휴대폰 기록을 맞추고 있어요. 다른 기기에서도 같은 이메일로 로그인하세요. 인터넷이 없을 때 적은 기록은 연결되면 자동으로 올라가요.</p>
-<details class="aud" id="mdD"><summary>MacroDroid 매크로 파일 받기</summary><p>파일을 받아 MacroDroid에서 <b>가져오기</b>만 하면 돼요. 파일 안에 이 계정 전용 연결 키가 들어 있으니 <b>다른 사람에게 보내지 마세요.</b></p><div class="acts"><button type="button" class="btn" id="mdP">결제 알림 매크로 받기</button><button type="button" class="btn ghost" id="mdQ">흔들어서 입력 매크로 받기</button></div><p class="s">키가 새어 나갔으면 아래 버튼으로 새 키를 만드세요. 기존 매크로 파일은 바로 쓸 수 없게 되고, 두 파일을 다시 받아 가져오면 돼요.</p><div class="acts"><button type="button" class="btn ghost" id="mdR">새 연결 키 만들기</button></div></details><div class="acts"><button type="button" class="btn" id="reB">다시 연결하기</button><button type="button" class="btn ghost" id="outB">로그아웃</button></div><p class="msg" id="spMsg"></p><p>로그아웃하면 이 기기에서는 기록이 안 보이지만, 서버에 그대로 있어서 다시 로그인하면 돌아와요.</p>`;
+<details class="aud" id="mdD"><summary>MacroDroid 매크로 파일 받기</summary><p>파일을 받아 MacroDroid에서 <b>가져오기</b>만 하면 돼요. 파일 안에 이 계정 전용 연결 키가 들어 있으니 <b>다른 사람에게 보내지 마세요.</b></p><div class="acts"><button type="button" class="btn" id="mdB">복원용 파일 받기 (두 매크로 함께)</button></div><p class="s">MacroDroid → 백업·복원 → 복원 → 저장공간에서 이 파일을 고르세요. 복원하면 MacroDroid에 있던 다른 매크로는 바뀔 수 있어요. 아래 개별 파일은 가져오기 메뉴가 있는 버전용이에요.</p><div class="acts"><button type="button" class="btn ghost" id="mdP">결제 알림 매크로 받기</button><button type="button" class="btn ghost" id="mdQ">흔들어서 입력 매크로 받기</button></div><p class="s">키가 새어 나갔으면 아래 버튼으로 새 키를 만드세요. 기존 매크로 파일은 바로 쓸 수 없게 되고, 두 파일을 다시 받아 가져오면 돼요.</p><div class="acts"><button type="button" class="btn ghost" id="mdR">새 연결 키 만들기</button></div></details><div class="acts"><button type="button" class="btn" id="reB">다시 연결하기</button><button type="button" class="btn ghost" id="outB">로그아웃</button></div><p class="msg" id="spMsg"></p><p>로그아웃하면 이 기기에서는 기록이 안 보이지만, 서버에 그대로 있어서 다시 로그인하면 돌아와요.</p>`;
     $('#outB').onclick = async () => { await A.signOut(auth) };
     const cfg2 = window.GB_CONFIG || LSg('gb-fbcfg') || {};
     mdWire(user, cfg2);
@@ -146,6 +146,10 @@ function quickMacro(url, k) {
     mdToast('가계부에 보냈어요: [lv=gb_amt]')];
   return mdFile('가계부 빠른 입력', '휴대폰을 흔들면 금액과 메모를 받아 가계부로 보내요.', trig, acts, ['gb_amt', 'gb_memo']);
 }
+function mdrFile(url, k) {
+  const ms = [payMacro(url, k).macro, quickMacro(url, k).macro];
+  return { activityRecognitionUpdateRate: 120, categoryList: { categories: [{ color: -11382190, isExpanded: true, isLocked: false, name: '가계부' }] }, cellTowerGroups: [], cellTowersIgnore: [], drawerConfiguration: { backgroundColor: -1, drawerItems: [], headerColor: -13942173, leftSide: false, swipeAreaColor: -7829368, swipeAreaHeight: 20, swipeAreaOffset: 40, swipeAreaOpacity: 80, swipeAreaWidth: 14, visibleSwipeAreaWidth: 0 }, variables: [], userIcons: [], macroList: ms, notificationButtonBarConfig: '', quickRunMacroIds: [], stopWatches: [], notificationButtonLatestId: 0, exportFormat: 2, exportAppVersion: 5270010 };
+}
 function dl(name, obj) {
   const blob = new Blob([JSON.stringify(obj)], { type: 'application/octet-stream' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
@@ -153,7 +157,8 @@ function dl(name, obj) {
 }
 function mdWire(user, cfg2) {
   const url = 'https://firestore.googleapis.com/v1/projects/' + cfg2.projectId + '/databases/(default)/documents/users/' + user.uid + '/inbox?key=' + cfg2.apiKey;
-  const go = async (fn, file) => { try { say('매크로 파일을 만드는 중…'); const k = await hookKey(false); dl(file, fn(url, k)); say('받았어요. MacroDroid → 가져오기에서 이 파일을 고르세요.') } catch (e) { say('파일을 만들지 못했어요. 인터넷 연결을 확인해 주세요. (' + (e.code || e.message || e) + ')') } };
+  const go = async (fn, file) => { try { say('매크로 파일을 만드는 중…'); const k = await hookKey(false); dl(file, fn(url, k)); say('받았어요. MacroDroid → 백업·복원 → 복원 → 저장공간에서 이 파일을 고르세요.') } catch (e) { say('파일을 만들지 못했어요. 인터넷 연결을 확인해 주세요. (' + (e.code || e.message || e) + ')') } };
+  $('#mdB').onclick = () => go(mdrFile, 'gagyebu_macros.mdr');
   $('#mdP').onclick = () => go(payMacro, 'gagyebu_payment.macro');
   $('#mdQ').onclick = () => go(quickMacro, 'gagyebu_quick.macro');
   $('#mdR').onclick = async () => { if (!confirm('새 키를 만들면 지금 쓰는 매크로는 더 이상 전송하지 못해요. 계속할까요?')) return; try { await hookKey(true); say('새 키를 만들었어요. 매크로 파일 두 개를 다시 받아 가져오세요.') } catch (e) { say('새 키를 만들지 못했어요. (' + (e.code || e.message || e) + ')') } };
