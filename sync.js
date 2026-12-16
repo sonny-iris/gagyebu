@@ -1,6 +1,6 @@
 // 가계부 기기 간 동기화 (Firebase 이메일 로그인 + Firestore)
 const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/';
-const VER = 'v21';
+const VER = 'v22';
 const LSg = k => { try { return JSON.parse(localStorage.getItem(k)) } catch (e) { return null } };
 const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -61,11 +61,10 @@ function panel() {
   if (!A) { el.innerHTML = `<h2>기기 간 동기화</h2><p>동기화 기능을 불러오지 못했어요. 인터넷에 연결된 상태에서 앱을 한 번 다시 열어 주세요.</p>`; return }
   if (user) {
     el.innerHTML = `<h2>동기화 중</h2><p><b>${esc(user.email)}</b> 계정으로 노트북·휴대폰 기록을 맞추고 있어요. 다른 기기에서도 같은 이메일로 로그인하세요. 인터넷이 없을 때 적은 기록은 연결되면 자동으로 올라가요.</p>
-<details class="aud" id="mdD"><summary>결제 알림 자동 등록 연결 (MacroDroid)</summary><p>아래 값을 MacroDroid 변수에 붙여 넣으세요. <b>gb_rt는 비밀번호처럼 다뤄 주세요.</b> 다른 사람에게 보이면 가계부 비밀번호를 바꾸면 무효가 돼요.</p><textarea id="mdT" readonly rows="7"></textarea><div class="acts"><button type="button" class="btn ghost" id="mdC">복사하기</button></div></details><div class="acts"><button type="button" class="btn" id="reB">다시 연결하기</button><button type="button" class="btn ghost" id="outB">로그아웃</button></div><p class="msg" id="spMsg"></p><p>로그아웃하면 이 기기에서는 기록이 안 보이지만, 서버에 그대로 있어서 다시 로그인하면 돌아와요.</p>`;
+<details class="aud" id="mdD"><summary>MacroDroid 매크로 파일 받기</summary><p>파일을 받아 MacroDroid에서 <b>가져오기</b>만 하면 돼요. 파일 안에 이 계정 전용 연결 키가 들어 있으니 <b>다른 사람에게 보내지 마세요.</b></p><div class="acts"><button type="button" class="btn" id="mdP">결제 알림 매크로 받기</button><button type="button" class="btn ghost" id="mdQ">흔들어서 입력 매크로 받기</button></div><p class="s">키가 새어 나갔으면 아래 버튼으로 새 키를 만드세요. 기존 매크로 파일은 바로 쓸 수 없게 되고, 두 파일을 다시 받아 가져오면 돼요.</p><div class="acts"><button type="button" class="btn ghost" id="mdR">새 연결 키 만들기</button></div></details><div class="acts"><button type="button" class="btn" id="reB">다시 연결하기</button><button type="button" class="btn ghost" id="outB">로그아웃</button></div><p class="msg" id="spMsg"></p><p>로그아웃하면 이 기기에서는 기록이 안 보이지만, 서버에 그대로 있어서 다시 로그인하면 돌아와요.</p>`;
     $('#outB').onclick = async () => { await A.signOut(auth) };
     const cfg2 = window.GB_CONFIG || LSg('gb-fbcfg') || {};
-    $('#mdT').value = ['gb_uid = ' + user.uid, 'gb_rt = ' + user.refreshToken, '', '[토큰 주소]', 'https://securetoken.googleapis.com/v1/token?key=' + cfg2.apiKey, '', '[저장 주소]', 'https://firestore.googleapis.com/v1/projects/' + cfg2.projectId + '/databases/(default)/documents/users/' + user.uid + '/inbox?key=' + cfg2.apiKey].join('\n');
-    $('#mdC').onclick = () => { try { navigator.clipboard.writeText($('#mdT').value).then(() => say('복사했어요. MacroDroid에 붙여 넣으세요.'), () => { $('#mdT').select(); say('길게 눌러 직접 복사해 주세요.') }) } catch (e) { $('#mdT').select() } };
+    mdWire(user, cfg2);
     $('#reB').onclick = async () => {
       say('서버에 연결해 보는 중…');
       try {
@@ -105,6 +104,62 @@ function panel() {
 
 const setOf = S => JSON.parse(JSON.stringify({ base: S.base, lastCur: S.lastCur, rates: S.rates, ratesNote: S.ratesNote || '', cats: S.cats, pays: S.pays || [], mrules: S.mrules || {}, budget: S.budget || 0, ratesDate: S.ratesDate || '', trips: S.trips.filter(t => !t.s) }));
 
+
+// ---- MacroDroid 매크로 파일 만들기 (v22) ----
+const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(36).padStart(2, '0')).join('').slice(0, 40);
+async function hookKey(fresh) {
+  const ref = F.doc(db, 'users', uid, 'meta', 'hook');
+  if (!fresh) { try { const s = await F.getDocFromServer(ref); if (s.exists() && s.data().k) return s.data().k } catch (e) { } }
+  const k = rnd(); await F.setDoc(ref, { k, made: Date.now() }); return k;
+}
+const sid = () => -Math.floor(Math.random() * 9e18);
+const mdVar = n => ({ isLocal: true, isLocalVar: true, m_booleanValue: false, m_decimalValue: 0, m_intValue: 0, m_name: n, m_stringValue: '', m_type: 2 });
+const mdBase = c => ({ m_SIGUID: sid(), m_classType: c, m_constraintList: [], m_isDisabled: false, m_isOrCondition: false });
+const mdRep = (src, v, re, to) => Object.assign(mdBase('TextManipulationAction'), { m_option: 1, m_text: src, m_textManipulation: { type: 'ReplaceAllManipulation', params: [re, to] }, m_variable: mdVar(v), variableName: v });
+const mdPrompt = (v, title, msg) => Object.assign(mdBase('SetVariableAction'), { createVar: false, dictionaryKeys: [], dictionaryOrArrayType: -1, m_booleanInvert: false, m_darkMode: -1, m_intExpression: false, m_intRandom: false, m_newStringValue: '', m_userPrompt: true, m_userPromptEmptyAtStart: true, m_userPromptMessage: msg, m_userPromptPassword: false, m_userPromptShowCancel: true, m_userPromptStopAfterCancel: true, m_userPromptTitle: title, m_variable: mdVar(v) });
+const mdHttp = (url, body) => Object.assign(mdBase('HttpRequestAction'), { requestConfig: { allowAnyCertificate: false, basicAuthEnabled: false, basicAuthPassword: '', basicAuthUsername: '', blockNextAction: false, contentBodyFileDisplayName: '', contentBodyFileUri: '', contentBodySource: 0, contentBodyText: body, contentType: 'application/json', followRedirects: true, headerParams: [], queryParams: [], requestTimeOutSeconds: 30, requestType: 1, saveResponseFileName: '', saveResponseFolderPathDisplayName: '', saveResponseFolderPathUri: '', saveResponseType: 0, saveReturnCodeToVariable: false, urlToOpen: url } });
+const mdToast = t => Object.assign(mdBase('ToastAction'), { m_duration: 0, m_messageText: t, m_position: 17, m_displayIcon: true });
+function mdFile(name, desc, trig, acts, vars) {
+  return { macro: { disabledTimestamp: 0, exportedActionBlocks: [], forceEvenIfNotEnabledTimestamp: 0, isActionBlock: false, isExtra: false, isFavourite: false, lastEditedTimestamp: Date.now(), localVariables: vars.map(mdVar), localVarsAlphabetical: true, m_GUID: sid(), m_category: '가계부', m_constraintList: [], m_description: desc, m_descriptionOpen: false, m_enabled: true, m_excludeLog: false, m_headingColor: 0, m_isOrCondition: false, m_name: name, m_triggerList: [trig], m_actionList: acts }, globalVariables: [], macroExportVersion: 1 };
+}
+const fsField = o => JSON.stringify({ fields: Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { stringValue: v }])) });
+const PAY_RE = '^(?![\\s\\S]*(인증\\s*번호|OTP|보안\\s*코드|código|codigo))(?=[\\s\\S]*(승인|결제|사용|취소|출금|이체|입금|일시불|할부|체크|compra|pago|consumo|cargo|anulaci|reembolso|devoluci|transferencia|Pay|페이))[\\s\\S]*(\\d[\\d,.]*\\s?(원|USD|Gs)|Gs\\.?\\s?\\d|USD\\s?\\d|\\$\\s?\\d|₩\\s?\\d)[\\s\\S]*$';
+function payMacro(url, k) {
+  const trig = Object.assign(mdBase('NotificationTrigger'), { enableRegex: true, ignoreCase: true, m_applicationNameList: ['Any Application'], m_packageNameList: ['Any Application'], m_exactMatch: false, m_excludeApps: false, m_excludes: false, m_ignoreOngoing: true, m_option: 0, m_soundOption: 0, m_supressMultiples: true, m_textContent: PAY_RE, matchOptionMessage: 0, matchOptionTitle: 0, separateTitleAndMessage: false });
+  const acts = [
+    mdRep('{notification}', 'gb_text', '\\d[\\d\\- ]{8,}\\d', '****'),
+    mdRep('[lv=gb_text]', 'gb_text', '[\\\\"]', "'"),
+    mdRep('[lv=gb_text]', 'gb_text', '\\r?\\n', '¶'),
+    mdRep('{not_title}', 'gb_title', '[\\\\"\\r\\n]', ' '),
+    mdRep('{not_app_name}', 'gb_app', '[\\\\"\\r\\n]', ' '),
+    mdHttp(url, fsField({ text: '[lv=gb_text]', title: '[lv=gb_title]', app: '[lv=gb_app]', at: '{system_time}', st: 'new', src: 'macrodroid', k }))];
+  return mdFile('가계부 결제 알림', '금융 결제 알림을 가계부 수신함으로 보내요. 인증번호는 보내지 않고, 카드·계좌번호 같은 긴 숫자는 가려요.', trig, acts, ['gb_text', 'gb_title', 'gb_app']);
+}
+function quickMacro(url, k) {
+  const trig = Object.assign(mdBase('ShakeDeviceTrigger'), { m_option: 0 });
+  const acts = [
+    mdPrompt('gb_amt', '얼마 썼어요?', '예: 12000, =600+1500, USD 12.5'),
+    mdPrompt('gb_memo', '메모 (선택)', '예: 점심 김밥 #현금'),
+    mdRep('[lv=gb_amt]', 'gb_amt', '[\\\\"\\r\\n]', ' '),
+    mdRep('[lv=gb_memo]', 'gb_memo', '[\\\\"\\r\\n]', ' '),
+    mdHttp(url, fsField({ text: '[lv=gb_amt]¶[lv=gb_memo]', title: '빠른 입력', app: '빠른 입력', at: '{system_time}', st: 'new', src: 'quick', k })),
+    mdToast('가계부에 보냈어요: [lv=gb_amt]')];
+  return mdFile('가계부 빠른 입력', '휴대폰을 흔들면 금액과 메모를 받아 가계부로 보내요.', trig, acts, ['gb_amt', 'gb_memo']);
+}
+function dl(name, obj) {
+  const blob = new Blob([JSON.stringify(obj)], { type: 'application/octet-stream' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove() }, 4000);
+}
+function mdWire(user, cfg2) {
+  const url = 'https://firestore.googleapis.com/v1/projects/' + cfg2.projectId + '/databases/(default)/documents/users/' + user.uid + '/inbox?key=' + cfg2.apiKey;
+  const go = async (fn, file) => { try { say('매크로 파일을 만드는 중…'); const k = await hookKey(false); dl(file, fn(url, k)); say('받았어요. MacroDroid → 가져오기에서 이 파일을 고르세요.') } catch (e) { say('파일을 만들지 못했어요. 인터넷 연결을 확인해 주세요. (' + (e.code || e.message || e) + ')') } };
+  $('#mdP').onclick = () => go(payMacro, 'gagyebu_payment.macro');
+  $('#mdQ').onclick = () => go(quickMacro, 'gagyebu_quick.macro');
+  $('#mdR').onclick = async () => { if (!confirm('새 키를 만들면 지금 쓰는 매크로는 더 이상 전송하지 못해요. 계속할까요?')) return; try { await hookKey(true); say('새 키를 만들었어요. 매크로 파일 두 개를 다시 받아 가져오세요.') } catch (e) { say('새 키를 만들지 못했어요. (' + (e.code || e.message || e) + ')') } };
+}
+window.__gbMd = { payMacro, quickMacro };
+
 let pend = { s: {}, d: {} }, seq = 0, inbox = [], ibBusy = false;
 function processInbox() {
   if (!uid || !ready || ibBusy) return;
@@ -116,7 +171,7 @@ function processInbox() {
   const ok = res.filter(o => o.r.st === 'done').length;
   if (res.length) gb.commit(ok ? '결제 알림 ' + ok + '건을 자동 등록했어요' : null);
   const b = F.writeBatch(db);
-  res.forEach(({ x, r }) => { const keep = r.st === 'error' || r.st === 'skipped' || r.st === 'ignored'; b.update(F.doc(db, 'users', uid, 'inbox', x.id), { st: r.st, reason: r.reason || '', eid: r.eid || '', sum: r.sum || '', pt: Date.now(), text: keep && r.st !== 'ignored' ? String(x.text || '').slice(0, 1000) : '' }) });
+  res.forEach(({ x, r }) => { const keep = r.st === 'error' || r.st === 'skipped' || r.st === 'ignored'; b.update(F.doc(db, 'users', uid, 'inbox', x.id), { k: F.deleteField(), st: r.st, reason: r.reason || '', eid: r.eid || '', sum: r.sum || '', pt: Date.now(), text: keep && r.st !== 'ignored' ? String(x.text || '').slice(0, 1000) : '' }) });
   prune.forEach(x => b.delete(F.doc(db, 'users', uid, 'inbox', x.id)));
   b.commit().catch(e => { console.error(e) });
   ibBusy = false;
